@@ -1,14 +1,20 @@
 # Changelog
 
-## 0.14.1-custom.2
+## 0.14.1-custom.3
 
 <!-- release:start -->
+
+### New Features
+
+- Configure an enforced MCP access-token lifetime to test renewal after expiry, including instance restoration.
+
+<!-- release:end -->
+
+## 0.14.1-custom.2
 
 ### Bug Fixes
 
 - Submit the selected MCP consent user in both initial and recovery forms so browser authorization completes and issues refresh credentials.
-
-<!-- release:end -->
 
 ## 0.14.1-custom.1
 
