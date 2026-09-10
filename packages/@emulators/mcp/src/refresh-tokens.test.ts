@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { Hono, Store, WebhookDispatcher, type TokenMap } from "@emulators/core";
 import { mcpPlugin, seedFromConfig, type McpSeedConfig } from "./index.js";
@@ -152,4 +153,58 @@ describe("MCP refresh grants", () => {
     expect((await post(app, "/token", form)).status).toBe(401);
     expect((await post(app, "/token", { ...form, client_secret: client.client_secret! })).status).toBe(200);
   });
+});
+
+describe("MCP rendered consent forms", () => {
+  it.each(["initial", "recovery"])(
+    "submits the selected seeded identity and OAuth fields from the %s form",
+    async (page) => {
+      const login = "refresh-user";
+      const { app } = createApp({ users: [{ login }], oauth: { refreshTokens: true } });
+      const client = await register(app);
+      const verifier = "rendered-consent-pkce-verifier-with-enough-entropy";
+      const fields = {
+        client_id: client.client_id,
+        redirect_uri: redirectUri,
+        state: "rendered-consent-state",
+        scope: "read offline_access",
+        resource: `${base}/mcp`,
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+        code_challenge_method: "S256",
+      };
+      const response =
+        page === "initial"
+          ? await app.request(`/authorize?${new URLSearchParams(fields)}`)
+          : await post(app, "/authorize/approve", { ...fields, login: "unknown-user" });
+      expect(response.status).toBe(page === "initial" ? 200 : 400);
+      const html = await response.text();
+      const forms = [...html.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)].map((match) => match[0]);
+      const selected = forms.find((form) => form.includes(`<span class="user-login">${login}</span>`));
+      expect(selected).toBeDefined();
+      expect(selected).toContain(`method="post" action="${base}/authorize/approve"`);
+      const submitted = Object.fromEntries(
+        [...selected!.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"\/>/g)].map((match) => [
+          match[1],
+          match[2],
+        ]),
+      );
+      expect(submitted).toEqual({ ...fields, login });
+      // Submit only controls emitted by the HTML, as the browser does.
+      const approved = await post(app, "/authorize/approve", submitted);
+      expect(approved.status).toBe(302);
+      const location = new URL(approved.headers.get("location")!);
+      expect(location.searchParams.get("state")).toBe(fields.state);
+      const token = await post(app, "/token", {
+        grant_type: "authorization_code",
+        client_id: client.client_id,
+        redirect_uri: redirectUri,
+        code: location.searchParams.get("code")!,
+        code_verifier: verifier,
+      });
+      expect(token.status).toBe(200);
+      const body = (await token.json()) as { refresh_token: string; scope: string };
+      expect(body.refresh_token).toMatch(/^mcp_refresh_/);
+      expect(body.scope).toBe(fields.scope);
+    },
+  );
 });

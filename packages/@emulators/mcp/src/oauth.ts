@@ -74,7 +74,7 @@ function userButtonsHtml(store: Store, baseUrl: string, hidden: ConsentFields): 
         name: u.name ?? undefined,
         email: u.email ?? undefined,
         formAction: `${baseUrl}/authorize/approve`,
-        hiddenFields: hidden,
+        hiddenFields: { ...hidden, login: u.login },
       }),
     )
     .join("\n");
@@ -263,6 +263,7 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
           // when served under CF's /mcp/<id>.
           formAction: `${baseUrl}/authorize/approve`,
           hiddenFields: {
+            login: user.login,
             client_id: clientId,
             redirect_uri: redirectUri,
             state,
