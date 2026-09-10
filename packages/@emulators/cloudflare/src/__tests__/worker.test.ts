@@ -106,6 +106,55 @@ describe("cloudflare worker routing", () => {
     expect(created.controlBaseUrl).toBe(`https://emulators.dev/github/${created.instance}/_emulate`);
   });
 
+  it("creates workers.dev instances by explicit service and routes RFC metadata with their path prefix", async () => {
+    const seen: Request[] = [];
+    const env: Env = {
+      EMULATOR: {
+        idFromName: (n) => n,
+        get: () => ({
+          fetch: async (req) => {
+            seen.push(req);
+            return Response.json({});
+          },
+        }),
+      },
+    };
+    const origin = "https://emulate-personal.example.workers.dev";
+    const response = await worker.fetch(
+      new Request(`${origin}/_emulate/instances`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ service: "mcp", instance: "refresh" }),
+      }),
+      env,
+    );
+    expect(response.status).toBe(200);
+    const created = (await response.json()) as { providerBaseUrl: string; controlBaseUrl: string; instance: string };
+    expect(created.instance).toMatch(/^refresh-[0-9a-f]{24}$/);
+    expect(created.providerBaseUrl).toBe(`${origin}/mcp/${created.instance}`);
+    expect(created.controlBaseUrl).toBe(`${created.providerBaseUrl}/_emulate`);
+    expect(created).not.toHaveProperty("hostHint");
+    await worker.fetch(new Request(`${origin}/.well-known/oauth-authorization-server/mcp/${created.instance}`), env);
+    expect(seen[0].url).toBe(`${origin}/.well-known/oauth-authorization-server`);
+    expect(seen[0].headers.get("x-emulator-base-url")).toBe(created.providerBaseUrl);
+  });
+
+  it.each([{}, { service: "unknown" }, { service: "__proto__" }, { service: "mcp", instance: 1 }])(
+    "rejects invalid root instance creation %j",
+    async (body) => {
+      const env: Env = { EMULATOR: { idFromName: (n) => n, get: () => ({ fetch: async () => Response.json({}) }) } };
+      const response = await worker.fetch(
+        new Request("https://emulate-personal.example.workers.dev/_emulate/instances", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        env,
+      );
+      expect(response.status).toBe(400);
+    },
+  );
+
   it("generates a fully random instance name when none is requested", async () => {
     const env: Env = {
       EMULATE_HOST_SUFFIX: "emulators.dev",
@@ -305,6 +354,87 @@ describe("cloudflare durable object control plane", () => {
       },
     };
   }
+
+  it("persists MCP refresh grants and access tokens across Durable Object restoration", async () => {
+    const { state } = makeState();
+    let instance = new EmulatorDurableObject(state, {});
+    const origin = "https://emulate-personal.example.workers.dev";
+    const baseUrl = `${origin}/mcp/refresh-run`;
+    const headers = {
+      "x-emulator-service": "mcp",
+      "x-emulator-instance": "refresh-run",
+      "x-emulator-base-url": baseUrl,
+    };
+    const request = (path: string, body: Record<string, unknown>, form = false) =>
+      instance.fetch(
+        new Request(`${origin}${path}`, {
+          method: "POST",
+          headers: { ...headers, "content-type": form ? "application/x-www-form-urlencoded" : "application/json" },
+          body: form ? new URLSearchParams(body as Record<string, string>).toString() : JSON.stringify(body),
+        }),
+      );
+    const seeded = await request("/__seed", {
+      mcp: {
+        resourceScopes: ["read", "write"],
+        authorizationServerScopes: ["read", "write", "offline_access"],
+        oauth: { refreshTokens: true },
+      },
+    });
+    expect(seeded.status).toBe(200);
+    const metadata = (await (
+      await instance.fetch(new Request(`${origin}/.well-known/oauth-authorization-server`, { headers }))
+    ).json()) as { issuer: string; token_endpoint: string; scopes_supported: string[] };
+    expect(metadata.issuer).toBe(baseUrl);
+    expect(metadata.token_endpoint).toBe(`${baseUrl}/token`);
+    expect(metadata.scopes_supported).toEqual(["read", "write", "offline_access"]);
+    const redirectUri = "http://localhost:3000/callback";
+    const registered = await request("/register", { redirect_uris: [redirectUri], token_endpoint_auth_method: "none" });
+    const client = (await registered.json()) as { client_id: string };
+    const approved = await request(
+      "/authorize/approve",
+      {
+        client_id: client.client_id,
+        redirect_uri: redirectUri,
+        scope: "read offline_access",
+        resource: `${baseUrl}/mcp`,
+        login: "admin",
+      },
+      true,
+    );
+    expect(approved.status).toBe(302);
+    const code = new URL(approved.headers.get("location")!).searchParams.get("code")!;
+    const granted = await request(
+      "/token",
+      { grant_type: "authorization_code", client_id: client.client_id, redirect_uri: redirectUri, code },
+      true,
+    );
+    expect(granted.status).toBe(200);
+    const token = (await granted.json()) as { refresh_token: string; access_token: string };
+    expect(token.refresh_token).toMatch(/^mcp_refresh_/);
+    instance = new EmulatorDurableObject(state, {});
+    const tool = await instance.fetch(
+      new Request(`${origin}/mcp`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json", authorization: `Bearer ${token.access_token}` },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_me", arguments: {} },
+        }),
+      }),
+    );
+    expect(tool.status).toBe(200);
+    expect(await tool.text()).toContain("admin");
+    const form = { grant_type: "refresh_token", client_id: client.client_id, refresh_token: token.refresh_token };
+    const refreshed = await request("/token", form, true);
+    expect(refreshed.status).toBe(200);
+    expect(await refreshed.json()).toHaveProperty("scope", "read offline_access");
+    instance = new EmulatorDurableObject(state, {});
+    const reused = await request("/token", form, true);
+    expect(reused.status).toBe(400);
+    expect(await reused.json()).toHaveProperty("error", "invalid_grant");
+  });
 
   it("creates hosted credentials and persists the resulting state", async () => {
     const { storage, state } = makeState();

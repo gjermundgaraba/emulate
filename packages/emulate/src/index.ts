@@ -66,6 +66,11 @@ Global catalog:
   autumn, posthog, and mcp.
   MCP OAuth compliance scenarios are configured under mcp.oauth in seed data;
   see the MCP manifest seed schema for issuer, resource, DCR, and token-auth knobs.
+  mcp.resourceScopes and mcp.authorizationServerScopes override metadata scopes
+  independently (null omits; [] advertises empty; omitted keeps existing defaults).
+  mcp.oauth.refreshTokens enables rotating refresh grants for offline_access.
+  On workers.dev/local hosts POST /_emulate/instances with {service, instance}
+  returns isolated providerBaseUrl/controlBaseUrl paths on that host.
   Microsoft Graph includes OneDrive file content upload/download routes under
   /v1.0/me/drive and /v1.0/drives/:driveId.
   Service host:    <service>.emulators.dev (control plane only, no shared

@@ -1,0 +1,12 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  "name": "emulate-personal",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-06-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [{ "name": "EMULATOR", "class_name": "EmulatorDurableObject" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EmulatorDurableObject"] }],
+}

@@ -6,7 +6,12 @@ const base = "http://localhost:4000";
 
 // A registered MCP surface seeded with github defaults (the `admin` user is
 // authorizable) and the default scope advertising, optionally overridden.
-function createApp(scope?: { scopes?: string[]; scopeSource?: McpScopeSource }) {
+function createApp(scope?: {
+  scopes?: string[];
+  scopeSource?: McpScopeSource;
+  resourceScopes?: string[] | null;
+  authorizationServerScopes?: string[] | null;
+}) {
   const store = new Store();
   const webhooks = new WebhookDispatcher();
   const tokenMap: TokenMap = new Map();
@@ -127,5 +132,26 @@ describe("MCP OAuth token honors the configured scopes", () => {
     const body = (await token.json()) as { access_token: string; scope: string };
     expect(body.access_token).toMatch(/^mcp_/);
     expect(body.scope).toBe(scopes.join(" "));
+  });
+});
+
+describe("independent MCP metadata scopes", () => {
+  it("keeps resource scopes independent from issuer protocol scopes", async () => {
+    const { app } = createApp({
+      resourceScopes: ["read", "write"],
+      authorizationServerScopes: ["read", "write", "offline_access"],
+    });
+    expect((await getJson(app, PR_PATHS[0])).scopes_supported).toEqual(["read", "write"]);
+    expect((await getJson(app, AS_PATHS[0])).scopes_supported).toEqual(["read", "write", "offline_access"]);
+  });
+  it("distinguishes null omission from empty lists and preserves unspecified legacy defaults", async () => {
+    const { app } = createApp({ resourceScopes: null, authorizationServerScopes: [] });
+    expect(await getJson(app, PR_PATHS[0])).not.toHaveProperty("scopes_supported");
+    expect((await getJson(app, AS_PATHS[0])).scopes_supported).toEqual([]);
+    const inverse = createApp({ resourceScopes: [], authorizationServerScopes: null }).app;
+    expect((await getJson(inverse, PR_PATHS[0])).scopes_supported).toEqual([]);
+    expect(await getJson(inverse, AS_PATHS[0])).not.toHaveProperty("scopes_supported");
+    const legacy = createApp({ scopes: ["legacy"], resourceScopes: [] }).app;
+    expect((await getJson(legacy, AS_PATHS[0])).scopes_supported).toEqual(["legacy"]);
   });
 });

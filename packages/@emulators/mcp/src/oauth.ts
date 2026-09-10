@@ -4,7 +4,15 @@ import { bodyStr, matchesRedirectUri, renderCardPage, renderUserButton } from "@
 import { getGitHubStore, seedFromConfig as seedGitHub } from "@emulators/github";
 import { createRemoteJWKSet, decodeProtectedHeader, decodeJwt, jwtVerify, type JWTPayload } from "jose";
 import { getMcpOAuthConfig } from "./oauth-config.js";
-import { getOAuthClients, getPendingCodes, isCodeExpired, type OAuthClientRecord } from "./oauth-store.js";
+import {
+  getOAuthClients,
+  getPendingCodes,
+  getRefreshGrants,
+  getIssuedAccessTokens,
+  isCodeExpired,
+  type OAuthClientRecord,
+  type RefreshGrant,
+} from "./oauth-store.js";
 import { authServerScopesSupported, getMcpScopeConfig, resourceScopesSupported } from "./scopes.js";
 
 const SERVICE_LABEL = "GitHub MCP";
@@ -39,7 +47,14 @@ function issueAccessToken(
   const accessToken = "mcp_" + randomBytes(24).toString("base64url");
   const scopes = scope ? scope.split(/\s+/).filter(Boolean) : [];
   tokenMap?.set(accessToken, { login, id: userId, scopes });
+  getIssuedAccessTokens(store).set(accessToken, { login, id: userId, scopes });
   return accessToken;
+}
+
+function issueRefreshToken(store: Store, grant: RefreshGrant): string {
+  const token = "mcp_refresh_" + randomBytes(32).toString("base64url");
+  getRefreshGrants(store).set(token, grant);
+  return token;
 }
 
 type ConsentFields = Record<string, string>;
@@ -129,7 +144,11 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
         token_endpoint: `${baseUrl}/token`,
         registration_endpoint: `${baseUrl}/register`,
         response_types_supported: ["code"],
-        grant_types_supported: ["authorization_code", JWT_BEARER_GRANT_TYPE],
+        grant_types_supported: [
+          "authorization_code",
+          JWT_BEARER_GRANT_TYPE,
+          ...(oauthConfig.refreshTokens ? ["refresh_token"] : []),
+        ],
         authorization_grant_profiles_supported: [ID_JAG_GRANT_PROFILE],
         code_challenge_methods_supported: ["S256"],
         ...(authMethods === "omit"
@@ -199,7 +218,7 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
         ...(record.client_secret ? { client_secret: record.client_secret } : {}),
         client_id_issued_at: Math.floor(record.created_at / 1000),
         redirect_uris: record.redirect_uris,
-        grant_types: ["authorization_code"],
+        grant_types: ["authorization_code", ...(oauthConfig.refreshTokens ? ["refresh_token"] : [])],
         response_types: ["code"],
         token_endpoint_auth_method: record.token_endpoint_auth_method,
         ...(record.client_name ? { client_name: record.client_name } : {}),
@@ -329,6 +348,7 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
 
   // ---------- Token endpoint ----------
   app.post("/token", async (c) => {
+    c.header("Cache-Control", "no-store");
     const contentType = c.req.header("Content-Type") ?? "";
     const raw = await c.req.text();
     let form: Record<string, string>;
@@ -340,6 +360,10 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
       }
     } else {
       form = Object.fromEntries(new URLSearchParams(raw));
+    }
+
+    if (!form || typeof form !== "object" || Object.values(form).some((value) => typeof value !== "string")) {
+      return c.json({ error: "invalid_request", error_description: "Token request parameters must be strings." }, 400);
     }
 
     const grantType = form.grant_type ?? "";
@@ -376,9 +400,50 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
       });
     }
 
+    if (grantType === "refresh_token" && getMcpOAuthConfig(store).refreshTokens) {
+      c.set("operationId", "mcp.oauth.refreshToken");
+      const client = getOAuthClients(store).get(credentials.clientId);
+      if (!client) return c.json({ error: "invalid_client", error_description: "Unknown client_id." }, 401);
+      const clientCheck = validateRegisteredClientCredentials(client, credentials);
+      if (clientCheck) return clientCheck;
+      const grants = getRefreshGrants(store);
+      const refreshToken = form.refresh_token ?? "";
+      const grant = grants.get(refreshToken);
+      if (!grant || grant.client_id !== credentials.clientId) {
+        return c.json({ error: "invalid_grant", error_description: "Unknown, used, or foreign refresh token." }, 400);
+      }
+      if (form.resource !== undefined && form.resource !== grant.resource) {
+        return c.json({ error: "invalid_target", error_description: "resource mismatch." }, 400);
+      }
+      const scope = form.scope ?? grant.scope;
+      const allowed = new Set(grant.scope.split(/\s+/).filter(Boolean));
+      if (
+        scope
+          .split(/\s+/)
+          .filter(Boolean)
+          .some((value) => !allowed.has(value))
+      ) {
+        return c.json({ error: "invalid_scope", error_description: "Refresh cannot expand the granted scopes." }, 400);
+      }
+      // Consume only after validation; rotating synchronously prevents replay.
+      grants.delete(refreshToken);
+      const nextGrant = { ...grant, scope };
+      return c.json({
+        access_token: issueAccessToken(store, tokenMap, grant.login, grant.userId, scope),
+        refresh_token: issueRefreshToken(store, nextGrant),
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope,
+        ...(grant.resource ? { resource: grant.resource } : {}),
+      });
+    }
+
     if (grantType !== "authorization_code") {
       return c.json(
-        { error: "unsupported_grant_type", error_description: "Only authorization_code and jwt-bearer are supported." },
+        {
+          error: "unsupported_grant_type",
+          error_description: "This grant type is not supported by the current OAuth configuration.",
+        },
         400,
       );
     }
@@ -411,6 +476,10 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
       return c.json({ error: "invalid_grant", error_description: "redirect_uri mismatch." }, 400);
     }
 
+    if (form.resource !== undefined && form.resource !== pending.resource) {
+      return c.json({ error: "invalid_target", error_description: "resource mismatch." }, 400);
+    }
+
     // PKCE (S256) verification.
     if (pending.code_challenge) {
       if (!codeVerifier) {
@@ -424,17 +493,29 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
 
     codes.delete(code);
 
-    const accessToken = issueAccessToken(store, tokenMap, pending.login, pending.userId, pending.scope);
     // Echo back the granted scope. When the client requested none (it may have
     // discovered an empty/silent scope set), fall back to the server's configured
     // scopes so the token still reflects what this resource grants.
-    const grantedScope = pending.scope || getMcpScopeConfig(store).scopes.join(" ");
+    const grantedScope =
+      pending.scope || (resourceScopesSupported(getMcpScopeConfig(store)) ?? getMcpScopeConfig(store).scopes).join(" ");
+    const accessToken = issueAccessToken(store, tokenMap, pending.login, pending.userId, grantedScope);
+    const refreshToken =
+      getMcpOAuthConfig(store).refreshTokens && pending.scope.split(/\s+/).includes("offline_access")
+        ? issueRefreshToken(store, {
+            client_id: pending.client_id,
+            resource: pending.resource,
+            scope: grantedScope,
+            login: pending.login,
+            userId: pending.userId,
+          })
+        : undefined;
     return c.json({
       access_token: accessToken,
       token_type: "Bearer",
       expires_in: 3600,
       scope: grantedScope,
       ...(pending.resource ? { resource: pending.resource } : {}),
+      ...(refreshToken ? { refresh_token: refreshToken } : {}),
     });
   });
 }

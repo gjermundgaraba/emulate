@@ -4,7 +4,7 @@ export const manifest: ServiceManifest = {
   id: "mcp",
   name: "MCP",
   description:
-    "Stateful GitHub-backed MCP emulator with streamable HTTP transport, OAuth discovery, Dynamic Client Registration, authorization-code OAuth, and enterprise-managed ID-JAG token exchange.",
+    "Stateful GitHub-backed MCP emulator with streamable HTTP transport, OAuth discovery, Dynamic Client Registration, authorization-code OAuth, opt-in rotating refresh grants, and enterprise-managed ID-JAG token exchange.",
   docsUrl: "https://docs.emulators.dev/github",
   surfaces: [
     { id: "mcp", kind: "mcp", title: "Streamable HTTP MCP endpoint", status: "supported", basePath: "/mcp" },
@@ -56,6 +56,13 @@ export const manifest: ServiceManifest = {
           status: "hand-authored",
         },
         { operationId: "mcp.oauth.register", method: "POST", path: "/register", status: "hand-authored" },
+        {
+          operationId: "mcp.oauth.refreshToken",
+          method: "POST",
+          path: "/token",
+          status: "hand-authored",
+          summary: "Opt-in rotating refresh grants for offline_access.",
+        },
         { operationId: "mcp.oauth.jwtBearer", method: "POST", path: "/token", status: "hand-authored" },
       ],
     },
@@ -82,10 +89,26 @@ export const manifest: ServiceManifest = {
         example: ["repo", "read:user"],
       },
       {
+        key: "resourceScopes",
+        title: "Protected-resource scopes",
+        description:
+          "Override protected-resource scopes_supported independently. Omitted uses scopes/scopeSource, null omits the field, and [] advertises no scopes.",
+        example: ["read", "write"],
+      },
+      {
+        key: "authorizationServerScopes",
+        title: "Authorization-server scopes",
+        description:
+          "Override authorization-server scopes_supported independently, with the same omitted/null/[] behavior.",
+        example: ["read", "write", "offline_access"],
+      },
+      {
         key: "oauth",
         title: "OAuth compliance scenarios",
-        description: "Metadata, registration, and token authentication variations for OAuth client compliance tests.",
+        description:
+          "Metadata, registration, and token authentication variations. refreshTokens defaults to false; enable to issue rotating refresh grants when offline_access was requested.",
         example: {
+          refreshTokens: false,
           issuerOverride: "https://evil.example.com",
           resourceOverride: "https://other.example.com/mcp",
           tokenEndpointAuthMethods: ["client_secret_basic"],
@@ -108,7 +131,8 @@ export const manifest: ServiceManifest = {
     },
   },
   stateModel: {
-    description: "MCP auth settings plus the GitHub store used by MCP tools.",
+    description:
+      "MCP auth settings, registered clients, pending codes, refresh grants, issued access tokens, and the GitHub store used by MCP tools.",
     collections: [
       { name: "github.users" },
       { name: "github.repos" },

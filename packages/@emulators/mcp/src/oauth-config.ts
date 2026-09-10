@@ -1,6 +1,7 @@
 import type { Store } from "@emulators/core";
 
 export interface McpOAuthConfig {
+  refreshTokens?: boolean;
   issuerOverride?: string;
   resourceOverride?: string;
   tokenEndpointAuthMethods?: string[] | "omit";
@@ -19,6 +20,7 @@ export function setMcpOAuthConfig(store: Store, raw: unknown): void {
       : undefined;
 
   store.setData<McpOAuthConfig>(DATA_KEY, {
+    refreshTokens: cfg.refreshTokens === true,
     issuerOverride: typeof cfg.issuerOverride === "string" ? cfg.issuerOverride : undefined,
     resourceOverride: typeof cfg.resourceOverride === "string" ? cfg.resourceOverride : undefined,
     tokenEndpointAuthMethods,

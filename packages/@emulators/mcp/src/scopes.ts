@@ -24,6 +24,8 @@ export interface McpScopeConfig {
   // `scopes_supported`), which is distinct from a silent document.
   scopes: string[];
   source: McpScopeSource;
+  resourceScopes?: string[] | null;
+  authorizationServerScopes?: string[] | null;
 }
 
 const DATA_KEY = "mcp.scopeConfig";
@@ -35,7 +37,13 @@ const DEFAULT_SCOPES = ["repo", "read:user"];
 const DEFAULT_SOURCE: McpScopeSource = "both";
 
 export function setMcpScopeConfig(store: Store, raw: unknown): void {
-  const cfg = (raw ?? {}) as { scopes?: unknown; source?: unknown; scopeSource?: unknown };
+  const cfg = (raw ?? {}) as {
+    scopes?: unknown;
+    source?: unknown;
+    scopeSource?: unknown;
+    resourceScopes?: unknown;
+    authorizationServerScopes?: unknown;
+  };
   const scopes = Array.isArray(cfg.scopes)
     ? cfg.scopes.filter((s): s is string => typeof s === "string")
     : DEFAULT_SCOPES;
@@ -45,7 +53,14 @@ export function setMcpScopeConfig(store: Store, raw: unknown): void {
     rawSource === "resource" || rawSource === "authorization-server" || rawSource === "none"
       ? rawSource
       : DEFAULT_SOURCE;
-  store.setData<McpScopeConfig>(DATA_KEY, { scopes, source });
+  const metadataScopes = (value: unknown): string[] | null | undefined =>
+    value === null ? null : Array.isArray(value) ? value.filter((s): s is string => typeof s === "string") : undefined;
+  store.setData<McpScopeConfig>(DATA_KEY, {
+    scopes,
+    source,
+    resourceScopes: metadataScopes(cfg.resourceScopes),
+    authorizationServerScopes: metadataScopes(cfg.authorizationServerScopes),
+  });
 }
 
 export function getMcpScopeConfig(store: Store): McpScopeConfig {
@@ -57,11 +72,13 @@ export function getMcpScopeConfig(store: Store): McpScopeConfig {
 // forces a discovering client to the authorization-server fallback). `undefined`
 // vs `[]` is a real distinction: `[]` is an authoritative "no scopes here".
 export function resourceScopesSupported(cfg: McpScopeConfig): string[] | undefined {
+  if (cfg.resourceScopes !== undefined) return cfg.resourceScopes ?? undefined;
   return cfg.source === "resource" || cfg.source === "both" ? cfg.scopes : undefined;
 }
 
 // The `scopes_supported` value to publish in the RFC 8414 authorization-server
 // metadata, or `undefined` to omit it.
 export function authServerScopesSupported(cfg: McpScopeConfig): string[] | undefined {
+  if (cfg.authorizationServerScopes !== undefined) return cfg.authorizationServerScopes ?? undefined;
   return cfg.source === "authorization-server" || cfg.source === "both" ? cfg.scopes : undefined;
 }

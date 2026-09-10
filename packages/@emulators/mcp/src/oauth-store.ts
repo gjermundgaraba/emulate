@@ -1,4 +1,4 @@
-import type { Store } from "@emulators/core";
+import type { Store, TokenMap } from "@emulators/core";
 
 // A dynamically-registered OAuth client (RFC 7591). Stored in the core Store's
 // data map so it survives snapshot/restore (DO eviction) like every other piece
@@ -51,4 +51,31 @@ export function getPendingCodes(store: Store): Map<string, PendingAuthCode> {
 
 export function isCodeExpired(code: PendingAuthCode): boolean {
   return Date.now() - code.created_at > CODE_TTL_MS;
+}
+
+// Persist grants and issued credentials with the same snapshot as registered clients.
+export interface RefreshGrant {
+  client_id: string;
+  resource: string | null;
+  scope: string;
+  login: string;
+  userId: number;
+}
+
+export function getRefreshGrants(store: Store): Map<string, RefreshGrant> {
+  let grants = store.getData<Map<string, RefreshGrant>>("mcp.refreshGrants");
+  if (!grants) {
+    grants = new Map();
+    store.setData("mcp.refreshGrants", grants);
+  }
+  return grants;
+}
+
+export function getIssuedAccessTokens(store: Store): TokenMap {
+  let tokens = store.getData<TokenMap>("mcp.accessTokens");
+  if (!tokens) {
+    tokens = new Map();
+    store.setData("mcp.accessTokens", tokens);
+  }
+  return tokens;
 }

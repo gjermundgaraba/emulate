@@ -475,3 +475,31 @@ packages/
 ```
 
 The core provides a generic `Store` with typed `Collection<T>` instances supporting CRUD, indexing, filtering, and pagination. Each service plugin registers routes with the shared internal app and uses the store for state.
+
+### MCP offline access and refresh tokens
+
+To test renewal when the resource and issuer advertise different scopes, seed the standalone MCP service:
+
+```yaml
+mcp:
+  resourceScopes: [read, write]
+  authorizationServerScopes: [read, write, offline_access]
+  oauth:
+    refreshTokens: true
+```
+
+For `POST /_emulate/seed` on an MCP instance, send the contents of the `mcp` block directly. Configuration files and the legacy hosted `/__seed` route use the enclosing `mcp` block shown above.
+
+`resourceScopes` and `authorizationServerScopes` independently override their metadata document's `scopes_supported`. Omitted fields retain the existing `scopes` and `scopeSource` behavior; `null` omits the metadata field, and `[]` advertises an empty list. Refresh tokens are disabled by default. With `oauth.refreshTokens: true`, the issuer advertises the refresh grant and issues a refresh token only when the authorization request includes `offline_access`.
+
+Exchange it at `/token` with `grant_type=refresh_token`, `refresh_token`, and the registered client's authentication. Each successful exchange rotates the refresh token and rejects reuse. Identity and resource stay bound to the original grant; an optional `scope` can narrow the grant but cannot expand it. Omit `resource` to retain the original resource, or send that exact resource. Grants and issued access tokens survive hosted instance restoration.
+
+### Dedicated workers.dev deployment
+
+The root `POST /_emulate/instances` route accepts `{"service":"mcp","instance":"refresh-test"}` on workers.dev and local hosts. It returns an isolated `providerBaseUrl` and `controlBaseUrl` on that same host, using `/<service>/<randomized-instance>` paths. The service is required; `instance` is an optional name prefix. Use the returned URLs for provider and control calls. Root creation omits the subdomain-only `hostHint`. RFC 8414 and RFC 9728 metadata probes retain the instance path and return instance-scoped endpoints.
+
+For an independent Cloudflare deployment, authenticate the intended account and use `packages/@emulators/cloudflare/wrangler.personal.jsonc`. This deploys `emulate-personal` on workers.dev with a fresh SQLite-backed Durable Object namespace and no upstream custom-domain routes:
+
+```bash
+pnpm dlx wrangler deploy --config packages/@emulators/cloudflare/wrangler.personal.jsonc
+```

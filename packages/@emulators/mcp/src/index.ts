@@ -3,6 +3,7 @@ import type { AppEnv, RouteContext, ServicePlugin, Store, TokenMap, WebhookDispa
 import { githubPlugin, seedFromConfig as githubSeed, type GitHubSeedConfig } from "@emulators/github";
 import { extractBearer, getMcpAuthConfig, resolveAuthUser, setMcpAuthConfig } from "./auth.js";
 import { setMcpOAuthConfig, type McpOAuthConfig } from "./oauth-config.js";
+import { getIssuedAccessTokens } from "./oauth-store.js";
 import { registerOAuthRoutes } from "./oauth.js";
 import { setMcpScopeConfig } from "./scopes.js";
 import { handleMcpPost } from "./transport.js";
@@ -29,6 +30,8 @@ export interface McpSeedConfig extends GitHubSeedConfig {
   // which document carries them — "resource", "authorization-server" (resource
   // stays silent, forcing the RFC 8414 fallback), "both" (default), or "none".
   scopes?: string[];
+  resourceScopes?: string[] | null;
+  authorizationServerScopes?: string[] | null;
   scopeSource?: "resource" | "authorization-server" | "both" | "none";
   oauth?: McpOAuthConfig;
 }
@@ -39,7 +42,7 @@ export interface McpSeedConfig extends GitHubSeedConfig {
 // configure what the OAuth metadata advertises for scope discovery.
 export function seedFromConfig(store: Store, baseUrl: string, config: McpSeedConfig): void {
   setMcpAuthConfig(store, { auth: config.auth, queryParam: config.queryParam });
-  setMcpScopeConfig(store, { scopes: config.scopes, scopeSource: config.scopeSource });
+  setMcpScopeConfig(store, config);
   setMcpOAuthConfig(store, config.oauth);
   githubSeed(store, baseUrl, config);
 }
@@ -74,7 +77,14 @@ export const mcpPlugin: ServicePlugin = {
         return resolveAuthUser(tokenMap, token ?? undefined);
       }
       // bearer + oauth both authenticate via Authorization: Bearer <token>.
-      return resolveAuthUser(tokenMap, extractBearer(c.req.header("Authorization")));
+      const token = extractBearer(c.req.header("Authorization"));
+      const user = resolveAuthUser(getIssuedAccessTokens(store), token) ?? resolveAuthUser(tokenMap, token);
+      if (user) {
+        c.set("authUser", user);
+        c.set("authToken", token);
+        c.set("authScopes", user.scopes);
+      }
+      return user;
     };
 
     app.post("/mcp", async (c) => {

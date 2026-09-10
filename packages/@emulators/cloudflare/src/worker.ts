@@ -131,6 +131,38 @@ export default {
       });
     }
 
+    // A workers.dev or local host has no service subdomains. Select the service
+    // explicitly and return the same isolated path routing used by hosted instances.
+    if (!hostRoute && url.pathname === "/_emulate/instances" && request.method === "POST") {
+      const body: unknown = await request.json().catch(() => null);
+      if (
+        !body ||
+        typeof body !== "object" ||
+        !("service" in body) ||
+        typeof body.service !== "string" ||
+        !Object.hasOwn(SERVICES, body.service)
+      ) {
+        return Response.json(
+          { error: "invalid_service", message: "A supported service is required." },
+          { status: 400 },
+        );
+      }
+      if ("instance" in body && body.instance !== undefined && typeof body.instance !== "string") {
+        return Response.json({ error: "invalid_instance", message: "instance must be a string." }, { status: 400 });
+      }
+      const instance = randomInstanceName("instance" in body ? (body.instance as string) : undefined);
+      return Response.json({
+        ...buildInstanceCreation({
+          service: body.service,
+          instance,
+          providerBaseUrl: `${url.origin}/${body.service}/${instance}`,
+          pathOrigin: url.origin,
+          hostSuffix: suffix,
+        }),
+        hostHint: undefined,
+      });
+    }
+
     // SERVICE HOST: <service>.<suffix> with no instance label. Control plane
     // only — there is deliberately NO shared default instance behind it. A
     // well-known host with world-readable state and a world-writable control

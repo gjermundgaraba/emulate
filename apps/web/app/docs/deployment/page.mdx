@@ -92,3 +92,13 @@ The hosted catalog includes all 13 services: GitHub, Vercel, Google, Okta, Micro
 ## Docs subdomain
 
 Docs are a separate site. They are deployed on the `emulate-docs` worker at `docs.emulators.dev`, and per-service docs live at `https://docs.emulators.dev/<service>`, which is the convention the manifest `docsUrl` follows. Because `docs.emulators.dev` is a more specific host than the apex, it wins for that hostname. The apex `emulators.dev` is the catalog, not the docs.
+
+### Dedicated workers.dev deployment
+
+The root `POST /_emulate/instances` route accepts `{"service":"mcp","instance":"refresh-test"}` on workers.dev and local hosts. It returns an isolated `providerBaseUrl` and `controlBaseUrl` on that same host, using `/<service>/<randomized-instance>` paths. The service is required; `instance` is an optional name prefix. Use the returned URLs for provider and control calls. Root creation omits the subdomain-only `hostHint`. RFC 8414 and RFC 9728 metadata probes retain the instance path and return instance-scoped endpoints.
+
+For an independent Cloudflare deployment, authenticate the intended account and use `packages/@emulators/cloudflare/wrangler.personal.jsonc`. This deploys `emulate-personal` on workers.dev with a fresh SQLite-backed Durable Object namespace and no upstream custom-domain routes:
+
+```bash
+pnpm dlx wrangler deploy --config packages/@emulators/cloudflare/wrangler.personal.jsonc
+```
