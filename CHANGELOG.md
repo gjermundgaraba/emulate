@@ -1,15 +1,21 @@
 # Changelog
 
-## 0.14.1-custom.1
+## 0.14.1-custom.2
 
 <!-- release:start -->
+
+### Bug Fixes
+
+- Submit the selected MCP consent user in both initial and recovery forms so browser authorization completes and issues refresh credentials.
+
+<!-- release:end -->
+
+## 0.14.1-custom.1
 
 ### New Features
 
 - MCP OAuth can advertise resource permissions separately from issuer protocol scopes and issue rotating refresh tokens when `offline_access` is requested.
 - Path-based hosted deployments can create isolated service instances through the root control plane.
-
-<!-- release:end -->
 
 ## 0.14.1
 
