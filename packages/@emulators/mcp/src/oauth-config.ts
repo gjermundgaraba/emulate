@@ -2,6 +2,7 @@ import type { Store } from "@emulators/core";
 
 export interface McpOAuthConfig {
   refreshTokens?: boolean;
+  accessTokenTtlSeconds?: number;
   issuerOverride?: string;
   resourceOverride?: string;
   tokenEndpointAuthMethods?: string[] | "omit";
@@ -21,6 +22,12 @@ export function setMcpOAuthConfig(store: Store, raw: unknown): void {
 
   store.setData<McpOAuthConfig>(DATA_KEY, {
     refreshTokens: cfg.refreshTokens === true,
+    accessTokenTtlSeconds:
+      typeof cfg.accessTokenTtlSeconds === "number" &&
+      Number.isInteger(cfg.accessTokenTtlSeconds) &&
+      cfg.accessTokenTtlSeconds > 0
+        ? cfg.accessTokenTtlSeconds
+        : undefined,
     issuerOverride: typeof cfg.issuerOverride === "string" ? cfg.issuerOverride : undefined,
     resourceOverride: typeof cfg.resourceOverride === "string" ? cfg.resourceOverride : undefined,
     tokenEndpointAuthMethods,

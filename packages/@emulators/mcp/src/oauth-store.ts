@@ -79,3 +79,12 @@ export function getIssuedAccessTokens(store: Store): TokenMap {
   }
   return tokens;
 }
+
+export function getAccessTokenExpirations(store: Store): Map<string, number> {
+  let expirations = store.getData<Map<string, number>>("mcp.accessTokenExpirations");
+  if (!expirations) {
+    expirations = new Map();
+    store.setData("mcp.accessTokenExpirations", expirations);
+  }
+  return expirations;
+}

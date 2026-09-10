@@ -69,6 +69,7 @@ Global catalog:
   mcp.resourceScopes and mcp.authorizationServerScopes override metadata scopes
   independently (null omits; [] advertises empty; omitted keeps existing defaults).
   mcp.oauth.refreshTokens enables rotating refresh grants for offline_access.
+  mcp.oauth.accessTokenTtlSeconds sets an enforced access-token lifetime.
   On workers.dev/local hosts POST /_emulate/instances with {service, instance}
   returns isolated providerBaseUrl/controlBaseUrl paths on that host.
   Microsoft Graph includes OneDrive file content upload/download routes under

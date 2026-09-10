@@ -503,3 +503,5 @@ For an independent Cloudflare deployment, authenticate the intended account and 
 ```bash
 pnpm dlx wrangler deploy --config packages/@emulators/cloudflare/wrangler.personal.jsonc
 ```
+
+Set `mcp.oauth.accessTokenTtlSeconds` to a positive integer to advertise and enforce a short access-token lifetime for authorization-code and refresh grants. Omit it to retain the legacy 3600-second advertisement. Token expiry survives instance restoration; expired access tokens return HTTP 401 while refresh grants remain usable.

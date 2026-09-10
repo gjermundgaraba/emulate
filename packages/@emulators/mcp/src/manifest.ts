@@ -106,7 +106,7 @@ export const manifest: ServiceManifest = {
         key: "oauth",
         title: "OAuth compliance scenarios",
         description:
-          "Metadata, registration, and token authentication variations. refreshTokens defaults to false; enable to issue rotating refresh grants when offline_access was requested.",
+          "Metadata, registration, and token authentication variations. accessTokenTtlSeconds optionally sets an enforced positive lifetime; refreshTokens defaults to false; enable to issue rotating refresh grants when offline_access was requested.",
         example: {
           refreshTokens: false,
           issuerOverride: "https://evil.example.com",

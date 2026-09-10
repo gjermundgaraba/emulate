@@ -9,6 +9,7 @@ import {
   getPendingCodes,
   getRefreshGrants,
   getIssuedAccessTokens,
+  getAccessTokenExpirations,
   isCodeExpired,
   type OAuthClientRecord,
   type RefreshGrant,
@@ -43,11 +44,13 @@ function issueAccessToken(
   login: string,
   userId: number,
   scope: string,
+  expiresIn?: number,
 ): string {
   const accessToken = "mcp_" + randomBytes(24).toString("base64url");
   const scopes = scope ? scope.split(/\s+/).filter(Boolean) : [];
   tokenMap?.set(accessToken, { login, id: userId, scopes });
   getIssuedAccessTokens(store).set(accessToken, { login, id: userId, scopes });
+  if (expiresIn !== undefined) getAccessTokenExpirations(store).set(accessToken, Date.now() + expiresIn * 1000);
   return accessToken;
 }
 
@@ -430,10 +433,17 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
       grants.delete(refreshToken);
       const nextGrant = { ...grant, scope };
       return c.json({
-        access_token: issueAccessToken(store, tokenMap, grant.login, grant.userId, scope),
+        access_token: issueAccessToken(
+          store,
+          tokenMap,
+          grant.login,
+          grant.userId,
+          scope,
+          getMcpOAuthConfig(store).accessTokenTtlSeconds,
+        ),
         refresh_token: issueRefreshToken(store, nextGrant),
         token_type: "Bearer",
-        expires_in: 3600,
+        expires_in: getMcpOAuthConfig(store).accessTokenTtlSeconds ?? 3600,
         scope,
         ...(grant.resource ? { resource: grant.resource } : {}),
       });
@@ -499,7 +509,14 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
     // scopes so the token still reflects what this resource grants.
     const grantedScope =
       pending.scope || (resourceScopesSupported(getMcpScopeConfig(store)) ?? getMcpScopeConfig(store).scopes).join(" ");
-    const accessToken = issueAccessToken(store, tokenMap, pending.login, pending.userId, grantedScope);
+    const accessToken = issueAccessToken(
+      store,
+      tokenMap,
+      pending.login,
+      pending.userId,
+      grantedScope,
+      getMcpOAuthConfig(store).accessTokenTtlSeconds,
+    );
     const refreshToken =
       getMcpOAuthConfig(store).refreshTokens && pending.scope.split(/\s+/).includes("offline_access")
         ? issueRefreshToken(store, {
@@ -513,7 +530,7 @@ export function registerOAuthRoutes(ctx: RouteContext): void {
     return c.json({
       access_token: accessToken,
       token_type: "Bearer",
-      expires_in: 3600,
+      expires_in: getMcpOAuthConfig(store).accessTokenTtlSeconds ?? 3600,
       scope: grantedScope,
       ...(pending.resource ? { resource: pending.resource } : {}),
       ...(refreshToken ? { refresh_token: refreshToken } : {}),

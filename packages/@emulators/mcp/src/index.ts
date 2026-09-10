@@ -3,7 +3,7 @@ import type { AppEnv, RouteContext, ServicePlugin, Store, TokenMap, WebhookDispa
 import { githubPlugin, seedFromConfig as githubSeed, type GitHubSeedConfig } from "@emulators/github";
 import { extractBearer, getMcpAuthConfig, resolveAuthUser, setMcpAuthConfig } from "./auth.js";
 import { setMcpOAuthConfig, type McpOAuthConfig } from "./oauth-config.js";
-import { getIssuedAccessTokens } from "./oauth-store.js";
+import { getAccessTokenExpirations, getIssuedAccessTokens } from "./oauth-store.js";
 import { registerOAuthRoutes } from "./oauth.js";
 import { setMcpScopeConfig } from "./scopes.js";
 import { handleMcpPost } from "./transport.js";
@@ -78,6 +78,8 @@ export const mcpPlugin: ServicePlugin = {
       }
       // bearer + oauth both authenticate via Authorization: Bearer <token>.
       const token = extractBearer(c.req.header("Authorization"));
+      const expiresAt = token ? getAccessTokenExpirations(store).get(token) : undefined;
+      if (expiresAt !== undefined && Date.now() >= expiresAt) return undefined;
       const user = resolveAuthUser(getIssuedAccessTokens(store), token) ?? resolveAuthUser(tokenMap, token);
       if (user) {
         c.set("authUser", user);

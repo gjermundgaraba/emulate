@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Hono, Store, WebhookDispatcher, type TokenMap } from "@emulators/core";
 import { mcpPlugin, seedFromConfig, type McpSeedConfig } from "./index.js";
 
@@ -205,6 +205,54 @@ describe("MCP rendered consent forms", () => {
       const body = (await token.json()) as { refresh_token: string; scope: string };
       expect(body.refresh_token).toMatch(/^mcp_refresh_/);
       expect(body.scope).toBe(fields.scope);
+    },
+  );
+});
+
+describe("MCP access-token expiry", () => {
+  it("expires short-lived grants across restoration and renews them with refresh", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    try {
+      const { app, store } = createApp({ oauth: { refreshTokens: true, accessTokenTtlSeconds: 2 } });
+      const client = await register(app);
+      const token = await authorize(app, client.client_id, "read offline_access");
+      expect(token).toHaveProperty("expires_in", 2);
+      await assertIdentity(app, token.access_token);
+      const restored = new Store();
+      restored.restore(structuredClone(store.snapshot()));
+      const next = createApp({}, restored).app;
+      now.mockReturnValue(1_002_000);
+      const rejected = await next.request("/mcp", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token.access_token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_me", arguments: {} },
+        }),
+      });
+      expect(rejected.status).toBe(401);
+      const response = await post(next, "/token", {
+        grant_type: "refresh_token",
+        client_id: client.client_id,
+        refresh_token: token.refresh_token!,
+      });
+      expect(response.status).toBe(200);
+      const refreshed = (await response.json()) as { access_token: string; expires_in: number };
+      expect(refreshed.expires_in).toBe(2);
+      await assertIdentity(next, refreshed.access_token);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it.each([undefined, 0, -1, 1.5])(
+    "keeps the legacy lifetime for invalid or absent configuration %s",
+    async (accessTokenTtlSeconds) => {
+      const { app } = createApp({ oauth: { accessTokenTtlSeconds } });
+      const client = await register(app);
+      expect(await authorize(app, client.client_id, "read")).toHaveProperty("expires_in", 3600);
     },
   );
 });
